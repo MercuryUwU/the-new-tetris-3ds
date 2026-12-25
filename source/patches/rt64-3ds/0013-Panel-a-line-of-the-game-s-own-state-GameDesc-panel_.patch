@@ -1,0 +1,74 @@
+From 6d473f2027146036e517206fbb1881e2ffff8c35 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 02:01:59 +0000
+Subject: [PATCH 13/19] Panel: a line of the game's own state
+ (GameDesc::panel_info)
+
+---
+ src/platform/recomp3ds.h          | 4 ++++
+ src/platform/recomp3ds_internal.h | 2 ++
+ src/platform/recomp3ds_run.cpp    | 4 ++++
+ src/platform/settings_menu.cpp    | 4 +++-
+ 4 files changed, 13 insertions(+), 1 deletion(-)
+
+diff --git a/src/platform/recomp3ds.h b/src/platform/recomp3ds.h
+index 641fd26..e468f21 100644
+--- a/src/platform/recomp3ds.h
++++ b/src/platform/recomp3ds.h
+@@ -267,6 +267,10 @@ struct GameDesc {
+     // that suits the game, and the line under the title (the main controls).
+     uint32_t panel_color = 0x1C2238;
+     const char* panel_hint = nullptr;
++    // Optional: a line of the game's own state for the panel, in panel_hint's
++    // place (Harvest Moon 64: the date, the time, gold and stamina). Called on
++    // the menu's thread; it only reads. Leaving buf empty shows panel_hint.
++    void (*panel_info)(const uint8_t* rdram, char* buf, size_t size) = nullptr;
+ };
+ 
+ // Brings up the console, registers the game and runs the runtime. Returns the
+diff --git a/src/platform/recomp3ds_internal.h b/src/platform/recomp3ds_internal.h
+index 5236331..ff9a61d 100644
+--- a/src/platform/recomp3ds_internal.h
++++ b/src/platform/recomp3ds_internal.h
+@@ -229,6 +229,8 @@ namespace recomp3ds {
+     void touch_pad_update(bool shown, bool over_hud, bool contact, int x, int y, bool redraw);
+     // The Speed button (GameDesc::on_vi_speed): whether 2x is on.
+     bool game_speed_2x();
++    // GameDesc::panel_info with the game's RDRAM; empty before the game runs.
++    void panel_info(char* buf, size_t size);
+     void touch_pad_set_hud_area(int col, int row, int cols, int rows);
+     uint16_t touch_pad_held();
+     // The player's two touch buttons (the Controls page), N64 buttons each
+diff --git a/src/platform/recomp3ds_run.cpp b/src/platform/recomp3ds_run.cpp
+index 182d9d0..730a755 100644
+--- a/src/platform/recomp3ds_run.cpp
++++ b/src/platform/recomp3ds_run.cpp
+@@ -191,6 +191,10 @@ void (*g_game_on_init)(uint8_t* rdram, recomp_context* ctx) = nullptr;
+ }   // namespace
+ 
+ int recomp3ds::helper_core() { return g_helper_core; }
++void recomp3ds::panel_info(char* buf, size_t size) {
++    buf[0] = '\0';
++    if (g_desc != nullptr && g_desc->panel_info != nullptr && g_rdram != nullptr) g_desc->panel_info(g_rdram, buf, size);
++}
+ void recomp3ds::audio_set_high_priority(bool on) { g_audio_high_priority = on; }
+ int recomp3ds::main_stage() { return g_main_stage; }
+ const char* recomp3ds::main_stage_name(int stage) {
+diff --git a/src/platform/settings_menu.cpp b/src/platform/settings_menu.cpp
+index ba7cbfb..e378717 100644
+--- a/src/platform/settings_menu.cpp
++++ b/src/platform/settings_menu.cpp
+@@ -1005,7 +1005,9 @@ void make_home(Page& p) {
+         for (int i = 1; i <= 3; i++) g_slot_used[i] = ultramodern::savestate::slot_used(i);
+     }
+     panel_header(p);
+-    panel_status(p, 8, 24, 304, g_panel_hint);
++    char info[64] = "";
++    recomp3ds::panel_info(info, sizeof(info));
++    panel_status(p, 8, 24, 304, info[0] != '\0' ? info : g_panel_hint);
+     constexpr int kL = 8, kR = 163, kW = 149;
+     p.add(kL, 44, kW, 44, kGreen, "Quick save", ActSave);
+     p.add(kR, 44, kW, 44, kCyan, "Quick load", ActLoad);
+-- 
+2.43.0
+

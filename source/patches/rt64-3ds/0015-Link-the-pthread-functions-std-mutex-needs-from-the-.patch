@@ -1,0 +1,30 @@
+From c1d3b51c7f997428417c922b9ebd58a4c5f61211 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 02:40:47 +0000
+Subject: [PATCH 15/19] Link the pthread functions std::mutex needs (from the
+ AeroGauge port)
+
+---
+ CMakeLists.txt | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 565c06e..e605618 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -181,6 +181,12 @@ target_include_directories(recomp_3ds PUBLIC src/platform)
+ # rt64_3ds_preempt.h's stub, called from the game's code (linked after this
+ # library): kept whether or not anything linked before it asks for it.
+ target_link_options(recomp_3ds INTERFACE "LINKER:--undefined=rt64_3ds_preempt_stub")
++# libstdc++ refers to the pthread functions weakly, and a weak reference does not
++# pull libsysbase's pthread.o out of its archive: without this the link succeeds,
++# every std::mutex silently does nothing, and std::this_thread::get_id() returns
++# garbage (the same for all threads), which corrupts the message queues.
++target_link_options(recomp_3ds INTERFACE
++    "LINKER:--require-defined=pthread_mutex_lock" "LINKER:--require-defined=pthread_self")
+ # The linear heap's size at start (recomp3ds_run.cpp __system_allocateHeaps):
+ # 32 MB with plenty of memory and 16 otherwise by default; a game sets
+ # RT64_3DS_LINEAR_HEAP_MB to choose (Dinosaur Planet: 16, for its 64 MB ROM
+-- 
+2.43.0
+

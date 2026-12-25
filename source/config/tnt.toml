@@ -1,0 +1,23 @@
+# N64Recomp config: The New Tetris (USA), from the ROM alone
+# (symbols from spimdisasm's function analysis + n64sym's libultra names).
+[input]
+entrypoint = 0x8003AD80
+symbols_file_path = "tnt.syms.toml"
+rom_file_path = "../rom.z64"
+output_func_path = "../build/RecompiledFuncs"
+functions_per_output_file = 100
+
+[patches]
+# coprocessor 0 watchpoint set-up (a debugging aid)
+stubs = ["func_800A32B0", "func_800A32E0"]
+ignored = []
+
+# The audio thread sizes each frame as "frame size - samples still queued",
+# with no check for more queued than a frame: a console's AI cannot hold that
+# much, but the host's queue can (after a slow frame). The size then goes
+# negative, and the next buffers overrun the audio heap: a crash in the
+# attract mode. The queued samples are capped at one frame.
+[[patches.hook]]
+func = "func_80085924"
+before_vram = 0x80085980
+text = "{ uint32_t frame_size = (uint32_t)MEM_W((int32_t)0x80128A58, 0); if ((uint32_t)ctx->r25 > frame_size) ctx->r25 = frame_size; }"

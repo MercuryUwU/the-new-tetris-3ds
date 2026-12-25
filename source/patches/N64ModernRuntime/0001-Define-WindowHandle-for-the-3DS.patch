@@ -1,0 +1,34 @@
+From bffb1776159f32cefb5ad95dae5ef5f909892801 Mon Sep 17 00:00:00 2001
+From: oneup03 <oneup03@gmail.com>
+Date: Sat, 26 Sep 2026 17:45:06 -0500
+Subject: [PATCH 01/55] Define WindowHandle for the 3DS
+
+The renderer context takes a WindowHandle and recomp::start compares it
+against a default-constructed one to decide whether to ask the gfx
+callbacks for a window. The 3DS has no window: give it an empty struct
+with a defaulted comparison so both compile.
+---
+ ultramodern/include/ultramodern/renderer_context.hpp | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/ultramodern/include/ultramodern/renderer_context.hpp b/ultramodern/include/ultramodern/renderer_context.hpp
+index d60c4ec..0a106fa 100644
+--- a/ultramodern/include/ultramodern/renderer_context.hpp
++++ b/ultramodern/include/ultramodern/renderer_context.hpp
+@@ -62,6 +62,13 @@ namespace ultramodern {
+             void* view;
+             auto operator<=>(const WindowHandle&) const = default;
+         };
++#elif defined(__3DS__)
++        // No windows on a 3DS; the renderer owns the screens. Kept as a struct so
++        // the value-compare in recomp::start ("was a handle provided?") still works.
++        struct WindowHandle {
++            int unused = 0;
++            auto operator<=>(const WindowHandle&) const = default;
++        };
+ #endif
+ 
+         enum class SetupResult {
+-- 
+2.43.0
+

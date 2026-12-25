@@ -1,0 +1,171 @@
+From e163097a8a9460ba8ef899ec39437efe813123ae Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 13:40:12 +0000
+Subject: [PATCH 18/19] Renderer: RenderDesc::rect_whole_pixels and
+ fill_clear_texels (thin lines and fringes in pictures drawn in strips)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/renderer/rt64_3ds.h           | 10 ++++++++++
+ src/renderer/rt64_3ds_context.cpp |  2 ++
+ src/renderer/rt64_3ds_dl.cpp      |  6 +++++-
+ src/renderer/rt64_3ds_dl.h        |  1 +
+ src/renderer/rt64_3ds_texture.cpp | 23 +++++++++++++++++++++++
+ src/renderer/rt64_3ds_texture.h   |  2 ++
+ 6 files changed, 43 insertions(+), 1 deletion(-)
+
+diff --git a/src/renderer/rt64_3ds.h b/src/renderer/rt64_3ds.h
+index f3d0408..27cab6b 100644
+--- a/src/renderer/rt64_3ds.h
++++ b/src/renderer/rt64_3ds.h
+@@ -237,6 +237,16 @@ struct RenderDesc {
+     // mixes in a little of the neighbours. Quest 64's font keys its clear
+     // texels as magenta (alpha 0), which showed as purple lines in the text.
+     bool rect_exact_point = false;
++    // A textured rectangle's right and bottom edges go up to a whole pixel, as
++    // the RDP fills one it covers in part. The New Tetris draws its pictures
++    // in strips that end at .75: shown smaller than the N64's frame, a screen
++    // row whose middle fell in that quarter showed what was behind, as a thin
++    // line. Off: the edges as the list gives them.
++    bool rect_whole_pixels = false;
++    // RGBA5551 textures: a clear texel beside an opaque one takes its colour
++    // (alpha stays 0), so bilinear filtering does not blend a key colour in
++    // along cut-out edges (The New Tetris keys its boards on pink).
++    bool fill_clear_texels = false;
+     // Without render to texture: draws into a colour image narrower than the
+     // frame that the VI never presents are off screen (Mario Golf's water
+     // textures, Blast Corps' 64-wide shadow and 120-wide trail images).
+diff --git a/src/renderer/rt64_3ds_context.cpp b/src/renderer/rt64_3ds_context.cpp
+index d6d5c10..8cdf949 100644
+--- a/src/renderer/rt64_3ds_context.cpp
++++ b/src/renderer/rt64_3ds_context.cpp
+@@ -1334,6 +1334,7 @@ private:
+         }
+         aptHook(&g_apt_pre_cookie, apt_pre_hook, nullptr);     // after citro3d's: runs before it
+         textures_.set_compact_intensity(rt64_3ds::render_desc().intensity_textures16);
++        textures_.set_fill_clear_texels(rt64_3ds::render_desc().fill_clear_texels);
+         // Textures in VRAM (TextureCache::set_vram).
+         {
+             const bool vram = true;
+@@ -1551,6 +1552,7 @@ private:
+             interp_.set_unify_world_depth(desc.unify_world_depth);
+             interp_.set_fix_rect_lr(desc.fix_rect_lr);
+             interp_.set_rect_exact_point(desc.rect_exact_point);
++            interp_.set_rect_whole_pixels(desc.rect_whole_pixels);
+             interp_.set_narrow_cimg_offscreen(desc.narrow_cimg_offscreen);
+             interp_.set_scissor_edge_slack(desc.scissor_edge_slack);
+             interp_.set_merge_rect_slices(desc.merge_rect_slices);
+diff --git a/src/renderer/rt64_3ds_dl.cpp b/src/renderer/rt64_3ds_dl.cpp
+index ef6817c..a9d9c8c 100644
+--- a/src/renderer/rt64_3ds_dl.cpp
++++ b/src/renderer/rt64_3ds_dl.cpp
+@@ -1038,6 +1038,7 @@ struct Interpreter::Impl {
+     bool no_near_clip = false;         // set_no_near_clip: a .NoN microcode (clip_tri)
+     bool fix_rect_lr = false;          // RenderDesc::fix_rect_lr
+     bool rect_exact_point = false;     // RenderDesc::rect_exact_point
++    bool rect_whole_pixels = false;    // RenderDesc::rect_whole_pixels
+     bool narrow_offscreen = false;     // RenderDesc::narrow_cimg_offscreen
+     int scissor_slack = 0;             // RenderDesc::scissor_edge_slack
+     bool merge_rect_slices = false;    // RenderDesc::merge_rect_slices
+@@ -2608,6 +2609,8 @@ struct Interpreter::Impl {
+         if (frame_copy) note_draw(r);
+         // Fill and copy modes cover the lower-right pixel too.
+         if (cyc == 2 || cyc == 3) { lrx += 1.0f; lry += 1.0f; }
++        const float lrx_list = lrx;     // whole pixels do not make a full-width rectangle (stretch)
++        if (rect_whole_pixels && textured && cyc < 2 && cur_rtt < 0) { lrx = std::ceil(lrx); lry = std::ceil(lry); }
+         float w = lrx - ulx, h = lry - uly;
+         // RenderDesc::aim_texture_hashes: a candidate reticle's texels are
+         // hashed here, while RDRAM still holds them (nothing reads RDRAM
+@@ -2680,7 +2683,7 @@ struct Interpreter::Impl {
+         // RT64 spreads a rectangle over the whole wide screen when it reads a
+         // frame copy, spans the full width with plain origins (full-screen
+         // fills and tints), or is tagged STRETCH, unless it is tagged ADJUST.
+-        const bool stretch = ((textured && (r.tex[0].snapshot || r.tex[0].frame)) || (plain_origins && ulx <= 0.0f && lrx >= (float)screen_w) ||
++        const bool stretch = ((textured && (r.tex[0].snapshot || r.tex[0].frame)) || (plain_origins && ulx <= 0.0f && lrx_list >= (float)screen_w) ||
+                               rect_aspect == kAspectStretch || cover) && rect_aspect != kAspectAdjust && cur_rtt < 0 && !bottom_span;
+         const float ulx_n64 = ulx, lrx_n64 = lrx;     // before any stretch (merge_rect_slices)
+         if (bottom_span) { ulx += bottom_dx; lrx += bottom_dx; uly += bottom_dy; lry += bottom_dy; }
+@@ -4345,6 +4348,7 @@ bool Interpreter::finish_triangles(FrameRecord& out) {
+ }
+ void Interpreter::set_fix_rect_lr(bool on) { impl_->fix_rect_lr = on; }
+ void Interpreter::set_rect_exact_point(bool on) { impl_->rect_exact_point = on; }
++void Interpreter::set_rect_whole_pixels(bool on) { impl_->rect_whole_pixels = on; }
+ void Interpreter::set_narrow_cimg_offscreen(bool on) { impl_->narrow_offscreen = on; }
+ void Interpreter::set_scissor_edge_slack(int px) { impl_->scissor_slack = px; }
+ void Interpreter::set_merge_rect_slices(bool on) { impl_->merge_rect_slices = on; }
+diff --git a/src/renderer/rt64_3ds_dl.h b/src/renderer/rt64_3ds_dl.h
+index 15b7255..d4480e4 100644
+--- a/src/renderer/rt64_3ds_dl.h
++++ b/src/renderer/rt64_3ds_dl.h
+@@ -139,6 +139,7 @@ public:
+     // widescreen detection as the desktop fork has them; both off by default).
+     void set_fix_rect_lr(bool on);
+     void set_rect_exact_point(bool on);
++    void set_rect_whole_pixels(bool on);  // RenderDesc::rect_whole_pixels
+     void set_narrow_cimg_offscreen(bool on);
+     // RenderDesc::scissor_edge_slack (0 = scissors as the list sets them).
+     void set_scissor_edge_slack(int px);
+diff --git a/src/renderer/rt64_3ds_texture.cpp b/src/renderer/rt64_3ds_texture.cpp
+index ba58b7c..c086458 100644
+--- a/src/renderer/rt64_3ds_texture.cpp
++++ b/src/renderer/rt64_3ds_texture.cpp
+@@ -126,6 +126,28 @@ void halve_stage(T* s, uint32_t& w, uint32_t& h, Mean mean) {
+     }
+ }
+ 
++// RenderDesc::fill_clear_texels: clear texels beside opaque ones take their
++// colour; neighbours in the row first, then in the column.
++void fill_clear_texels(uint16_t* s, uint32_t w, uint32_t h, uint32_t stride) {
++    for (uint32_t y = 0; y < h; y++) {
++        uint16_t* p = s + y * stride;
++        for (uint32_t x = 0; x < w; x++) {
++            if (p[x] & 1) continue;
++            uint16_t c = 0;
++            if (x > 0 && (p[x - 1] & 1)) c = p[x - 1];
++            else if (x + 1 < w && (p[x + 1] & 1)) c = p[x + 1];
++            else if (y > 0 && (p[(int32_t)x - (int32_t)stride] & 1)) c = p[(int32_t)x - (int32_t)stride];
++            else if (y + 1 < h && (p[x + stride] & 1)) c = p[x + stride];
++            // Diagonals: a filter's four texels can hold just one opaque.
++            else if (y > 0 && x > 0 && (p[(int32_t)x - 1 - (int32_t)stride] & 1)) c = p[(int32_t)x - 1 - (int32_t)stride];
++            else if (y > 0 && x + 1 < w && (p[(int32_t)x + 1 - (int32_t)stride] & 1)) c = p[(int32_t)x + 1 - (int32_t)stride];
++            else if (y + 1 < h && x > 0 && (p[x - 1 + stride] & 1)) c = p[x - 1 + stride];
++            else if (y + 1 < h && x + 1 < w && (p[x + 1 + stride] & 1)) c = p[x + 1 + stride];
++            p[x] = (uint16_t)(c & ~1u);
++        }
++    }
++}
++
+ }   // namespace
+ 
+ struct TextureCache::Impl {
+@@ -386,6 +408,7 @@ BoundTex TextureCache::decode_into(uint64_t key, uint32_t h, const uint32_t* ban
+     };
+     if (wide) impl_->stage32.assign(potw * poth, 0); else impl_->stage16.assign(potw * poth, 0);
+     decode_level(d, potw);
++    if (fill_clear_ && !wide && !la8) fill_clear_texels(impl_->stage16.data(), d.width, d.height, potw);
+     for (uint32_t y = 0; y < d.height; y++) {
+         // Pad the row to the POT width with the last texel (clamping looks right).
+         for (uint32_t x = d.width; x < potw; x++) {
+diff --git a/src/renderer/rt64_3ds_texture.h b/src/renderer/rt64_3ds_texture.h
+index 0c287cb..db96b68 100644
+--- a/src/renderer/rt64_3ds_texture.h
++++ b/src/renderer/rt64_3ds_texture.h
+@@ -56,6 +56,7 @@ public:
+     // an IA16 palette) as LA8, 16 bits a texel, instead of RGBA8. Set once,
+     // before the first texture.
+     void set_compact_intensity(bool on) { compact_ = on; }
++    void set_fill_clear_texels(bool on) { fill_clear_ = on; }   // RenderDesc::fill_clear_texels
+     bool compact_intensity() const { return compact_; }
+     uint32_t live() const { return live_; }
+     uint32_t bytes() const { return bytes_; }
+@@ -109,6 +110,7 @@ private:
+                          const TexDesc* mips, uint32_t levels, uint32_t rdram_addr);
+     bool defer_ = false;
+     bool compact_ = false;
++    bool fill_clear_ = false;
+     bool mipmaps_ = true;
+ };
+ 
+-- 
+2.43.0
+

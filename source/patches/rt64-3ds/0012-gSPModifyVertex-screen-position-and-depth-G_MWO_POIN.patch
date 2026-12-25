@@ -1,0 +1,50 @@
+From 6cab3f4411880d5d16f3de3202ef19f874fc0952 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 02:18:47 +0000
+Subject: [PATCH 12/19] gSPModifyVertex: screen position and depth
+ (G_MWO_POINT_XYSCREEN, ZSCREEN)
+
+---
+ src/renderer/rt64_3ds_dl.cpp | 21 ++++++++++++++++++++-
+ 1 file changed, 20 insertions(+), 1 deletion(-)
+
+diff --git a/src/renderer/rt64_3ds_dl.cpp b/src/renderer/rt64_3ds_dl.cpp
+index d30d6c4..eb4f17f 100644
+--- a/src/renderer/rt64_3ds_dl.cpp
++++ b/src/renderer/rt64_3ds_dl.cpp
+@@ -3255,12 +3255,31 @@ struct Interpreter::Impl {
+                             ip->lv.push_back(q);
+                         }
+                         // Deferred triangles: the triangles before keep the vertex as it was.
+-                        if (defer_active && (where == 0x10 || where == 0x14)) {
++                        if (defer_active && (where == 0x10 || where == 0x14 || where == 0x18 || where == 0x1C)) {
+                             const LoadedVertex was = slot(v);
+                             new_slot(v) = was;
+                         }
+                         LoadedVertex& mv = slot(v);
+                         if (where == 0x10) { mv.r = w1 >> 24; mv.g = w1 >> 16; mv.b = w1 >> 8; mv.a = w1; }
++                        else if (where == 0x18) {
++                            // gSPModifyVertex(G_MWO_POINT_XYSCREEN): a new
++                            // screen position in quarter pixels, the depth
++                            // kept (The New Tetris' falling, held and next
++                            // pieces). A slot holds pixels times w. The
++                            // position is on the screen already, so a vertex
++                            // from behind the eye comes to w 1.
++                            if (!(mv.w > 0.0f)) { mv.z = 0.0f; mv.w = 1.0f; }
++                            mv.x = (float)(int16_t)(w1 >> 16) * 0.25f * mv.w;
++                            mv.y = (float)(int16_t)(w1 & 0xFFFF) * 0.25f * mv.w;
++                        }
++                        else if (where == 0x1C) {
++                            // G_MWO_POINT_ZSCREEN: the screen depth, 16.16 of
++                            // 0..1023; the draw's viewport depth map (vp_za,
++                            // vp_zb) is applied to a slot's z / w later.
++                            if (!(mv.w > 0.0f)) mv.w = 1.0f;
++                            const float zs = (float)w1 / (65536.0f * 1023.0f);
++                            mv.z = (vp_za != 0.0f ? (zs - vp_zb) / vp_za : zs) * mv.w;
++                        }
+                         else if (where == 0x14) {
+                             // The vertex buffer holds coordinates already
+                             // scaled by G_TEXTURE: the new ones go in as given.
+-- 
+2.43.0
+

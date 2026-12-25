@@ -1,0 +1,76 @@
+From 07da657dffb67220de53c3d4e46a13cde6bca13c Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 12:09:12 +0000
+Subject: [PATCH 17/19] Panel: a simple first page (GameDesc::panel_simple):
+ save, load, slots, lights
+
+---
+ src/platform/recomp3ds.h       |  3 +++
+ src/platform/settings_menu.cpp | 16 ++++++++++++++++
+ 2 files changed, 19 insertions(+)
+
+diff --git a/src/platform/recomp3ds.h b/src/platform/recomp3ds.h
+index e468f21..1271c7c 100644
+--- a/src/platform/recomp3ds.h
++++ b/src/platform/recomp3ds.h
+@@ -267,6 +267,9 @@ struct GameDesc {
+     // that suits the game, and the line under the title (the main controls).
+     uint32_t panel_color = 0x1C2238;
+     const char* panel_hint = nullptr;
++    // Optional: the touch panel's first page holds only the save states, their
++    // slots and the two screens' lights. SELECT still opens every option.
++    bool panel_simple = false;
+     // Optional: a line of the game's own state for the panel, in panel_hint's
+     // place (Harvest Moon 64: the date, the time, gold and stamina). Called on
+     // the menu's thread; it only reads. Leaving buf empty shows panel_hint.
+diff --git a/src/platform/settings_menu.cpp b/src/platform/settings_menu.cpp
+index e378717..314d3f9 100644
+--- a/src/platform/settings_menu.cpp
++++ b/src/platform/settings_menu.cpp
+@@ -948,6 +948,7 @@ int g_panel_page = PanelHome;           // while the menu is closed
+ Page g_panel_drawn;                     // what is on the screen, for the touches
+ int g_panel_pressed = -1;               // the widget under the finger
+ const char* g_panel_hint = "";
++bool g_panel_simple = false;    // GameDesc::panel_simple
+ int g_panel_fps = -1;
+ char g_toast[44] = "";
+ u64 g_toast_until = 0;
+@@ -984,6 +985,7 @@ void panel_header(Page& p) {
+     char s[44];
+     // The title takes the big letters when they leave room for the rest.
+     p.text(8, 3, 214, 21, kTitle, g_game_name, Align::Left, recomp3ds::panel::text_width(g_game_name, false) > 214);
++    if (g_panel_simple) return;
+     // The frame rate, with the Performance monitor row on.
+     snprintf(s, sizeof(s), "%d fps", g_panel_fps);
+     const bool fps = g_perf_monitor != 0 && g_panel_fps >= 0;
+@@ -1009,6 +1011,19 @@ void make_home(Page& p) {
+     recomp3ds::panel_info(info, sizeof(info));
+     panel_status(p, 8, 24, 304, info[0] != '\0' ? info : g_panel_hint);
+     constexpr int kL = 8, kR = 163, kW = 149;
++    if (g_panel_simple) {
++        p.add(kL, 48, kW, 64, kGreen, "Save", ActSave);
++        p.add(kR, 48, kW, 64, kCyan, "Load", ActLoad);
++        for (int i = 1; i <= 3; i++) {
++            snprintf(s, sizeof(s), "Slot %d: %s", i, g_slot_used[i] ? "saved" : "empty");
++            p.add(kL + (i - 1) * 103, 120, 98, 40, i == g_state_slot ? kAmber : kDim, s, ActSlot, i).small_font = true;
++        }
++        snprintf(s, sizeof(s), "Top light: %s", g_brightness[0] == 0 ? "Auto" : kBrightnessNames[g_brightness[0]]);
++        p.add(kL, 176, kW, 48, kBlue, s, ActLight, 1);
++        snprintf(s, sizeof(s), "Low light: %s", g_brightness[1] == 0 ? "Auto" : kBrightnessNames[g_brightness[1]]);
++        p.add(kR, 176, kW, 48, kBlue, s, ActLight, 2);
++        return;
++    }
+     p.add(kL, 44, kW, 44, kGreen, "Quick save", ActSave);
+     p.add(kR, 44, kW, 44, kCyan, "Quick load", ActLoad);
+     for (int i = 1; i <= 3; i++) {
+@@ -1399,6 +1414,7 @@ void recomp3ds::settings_menu_init(const char* base_path, const GameDesc& desc)
+     g_panel = !desc.render.hud_on_bottom_supported;
+     if (g_panel) {
+         recomp3ds::panel::set_background(desc.panel_color);
++        g_panel_simple = desc.panel_simple;
+         g_panel_hint = desc.panel_hint != nullptr ? desc.panel_hint : "SELECT: settings   HOME: quit";
+     }
+     const int state_page = g_panel ? recomp3ds::PageCount : PageGame;
+-- 
+2.43.0
+

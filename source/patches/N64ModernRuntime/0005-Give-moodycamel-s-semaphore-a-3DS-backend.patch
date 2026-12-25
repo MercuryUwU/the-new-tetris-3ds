@@ -1,0 +1,151 @@
+From 24ed7e2946f1c1ce86ae304c2ec32821cf122906 Mon Sep 17 00:00:00 2001
+From: oneup03 <oneup03@gmail.com>
+Date: Sat, 26 Sep 2026 17:49:01 -0500
+Subject: [PATCH 05/55] Give moodycamel's semaphore a 3DS backend
+
+arm-none-eabi defines none of _WIN32, __MACH__ or __unix__, so the
+lightweight semaphore hit its #error. Back it with a kernel semaphore:
+svcWaitSynchronization already takes the timeout the timed wait needs,
+which libctru's LightSemaphore does not offer.
+---
+ .../concurrentqueue/lightweightsemaphore.h    | 117 ++++++++++++++++++
+ 1 file changed, 117 insertions(+)
+
+diff --git a/thirdparty/concurrentqueue/lightweightsemaphore.h b/thirdparty/concurrentqueue/lightweightsemaphore.h
+index 41ba094..98defab 100644
+--- a/thirdparty/concurrentqueue/lightweightsemaphore.h
++++ b/thirdparty/concurrentqueue/lightweightsemaphore.h
+@@ -24,6 +24,16 @@ extern "C" {
+ }
+ #elif defined(__MACH__)
+ #include <mach/mach.h>
++#elif defined(__3DS__)
++// libctru's individual headers carry no extern "C" guard; only 3ds.h does.
++extern "C" {
++#include <3ds/types.h>
++#include <3ds/result.h>
++#include <3ds/svc.h>
++#include <3ds/synchronization.h>
++#include <3ds/os.h>
++}
++#include <cassert>
+ #elif defined(__unix__)
+ #include <semaphore.h>
+ 
+@@ -253,6 +263,113 @@ public:
+ 		}
+ 	}
+ };
++#elif defined(__3DS__)
++//---------------------------------------------------------
++// Semaphore (Nintendo 3DS, address arbiter)
++//---------------------------------------------------------
++// Not a kernel semaphore: the kernel lets an application own only eight of
++// those (resource limit type 5), and the runtime creates more than that. This
++// is libctru's LightSemaphore with a timed acquire added; every instance
++// shares the process's single address arbiter, so there is no limit.
++class Semaphore
++{
++private:
++	s32 m_count;
++	u16 m_waiters;
++
++	Semaphore(const Semaphore& other) = delete;
++	Semaphore& operator=(const Semaphore& other) = delete;
++
++	bool acquire(s64 timeout_ns)	// < 0 waits forever
++	{
++		// The deadline is tracked here rather than trusting the arbiter's
++		// result: hardware reports a timeout as an error, Azahar as success.
++		const u64 deadline = timeout_ns < 0 ? 0 : svcGetSystemTick() + (u64)timeout_ns * SYSCLOCK_ARM11 / 1000000000ull;
++		s32 old;
++		do
++		{
++			for (;;)
++			{
++				old = __ldrex(&m_count);
++				if (old >= 1)
++					break;
++				__clrex();
++
++				s64 remaining_ns = -1;
++				if (timeout_ns >= 0)
++				{
++					u64 now = svcGetSystemTick();
++					if (now >= deadline)
++						return try_wait();
++					remaining_ns = (s64)((deadline - now) * 1000000000ull / SYSCLOCK_ARM11);
++					if (remaining_ns <= 0)
++						return try_wait();
++				}
++
++				u16 w;
++				do w = __ldrexh(&m_waiters); while (__strexh(&m_waiters, w + 1));
++				// The MPCore reorders this store past the kernel's read of the
++				// count without a barrier (a lost wake-up on hardware).
++				__dmb();
++				Result rc = remaining_ns < 0
++					? syncArbitrateAddress(&m_count, ARBITRATION_WAIT_IF_LESS_THAN, 1)
++					: syncArbitrateAddressWithTimeout(&m_count, ARBITRATION_WAIT_IF_LESS_THAN_TIMEOUT, 1, remaining_ns);
++				do w = __ldrexh(&m_waiters); while (__strexh(&m_waiters, w - 1));
++				if (R_FAILED(rc) && remaining_ns >= 0)	// timed out (hardware)
++					return try_wait();
++			}
++		} while (__strex(&m_count, old - 1));
++		return true;
++	}
++
++public:
++	Semaphore(int initialCount = 0) : m_count(initialCount), m_waiters(0)
++	{
++		assert(initialCount >= 0);
++	}
++
++	bool wait()
++	{
++		return acquire(-1);
++	}
++
++	bool try_wait()
++	{
++		s32 old;
++		do
++		{
++			old = __ldrex(&m_count);
++			if (old < 1)
++			{
++				__clrex();
++				return false;
++			}
++		} while (__strex(&m_count, old - 1));
++		return true;
++	}
++
++	bool timed_wait(std::uint64_t usecs)
++	{
++		return acquire((s64)usecs * 1000);
++	}
++
++	void signal(int count = 1)
++	{
++		s32 old;
++		do
++			old = __ldrex(&m_count);
++		while (__strex(&m_count, old + count));
++		__dmb();   // publish the count before looking for waiters
++
++		if (old <= 0 || __ldrexh(&m_waiters) > 0)
++		{
++			__clrex();
++			syncArbitrateAddress(&m_count, ARBITRATION_SIGNAL, count);
++		}
++		else
++			__clrex();
++	}
++};
+ #else
+ #error Unsupported platform! (No semaphore wrapper available)
+ #endif
+-- 
+2.43.0
+

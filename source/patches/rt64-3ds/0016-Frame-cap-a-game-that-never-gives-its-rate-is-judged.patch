@@ -1,0 +1,30 @@
+From 092d8b2aa1adbe07cb7ef5281852d8dff49fd254 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 06:30:15 +0000
+Subject: [PATCH 16/19] Frame cap: a game that never gives its rate is judged
+ by the lists it sends
+
+---
+ src/renderer/rt64_3ds_context.cpp | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/src/renderer/rt64_3ds_context.cpp b/src/renderer/rt64_3ds_context.cpp
+index 4fc0833..d6d5c10 100644
+--- a/src/renderer/rt64_3ds_context.cpp
++++ b/src/renderer/rt64_3ds_context.cpp
+@@ -1101,7 +1101,11 @@ public:
+     u64 acc_pass_ = 0;
+     float pass_ms_ = 0.0f;
+     bool pass_over(const OSTask* task) {
+-        const bool cap = rt64_3ds::settings().frame_cap == 1 && interp_.stats().refresh_rate > 30;
++        // A game that never says its rate (gEXSetRefreshRate) is judged by the
++        // lists it sent in the last second, passed-over ones included.
++        const uint32_t given = interp_.stats().refresh_rate;
++        const uint32_t rate = given != 0 ? given : (uint32_t)std::max(0, (int)g_stats.dl_per_sec);
++        const bool cap = rt64_3ds::settings().frame_cap == 1 && rate > (given != 0 ? 30u : 40u);
+         if (!cap || !pass_next_) return false;
+         pass_next_ = false;
+         pass_frame_.clear();
+-- 
+2.43.0
+

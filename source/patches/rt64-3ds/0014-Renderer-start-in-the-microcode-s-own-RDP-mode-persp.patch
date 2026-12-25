@@ -1,0 +1,29 @@
+From ee2e55a2e92f2a3f618f17fd86e944a8b8bbc165 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 02:12:49 +0000
+Subject: [PATCH 14/19] Renderer: start in the microcode's own RDP mode
+ (perspective textures on)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/renderer/rt64_3ds_dl.cpp | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/src/renderer/rt64_3ds_dl.cpp b/src/renderer/rt64_3ds_dl.cpp
+index eb4f17f..ef6817c 100644
+--- a/src/renderer/rt64_3ds_dl.cpp
++++ b/src/renderer/rt64_3ds_dl.cpp
+@@ -1113,7 +1113,9 @@ struct Interpreter::Impl {
+     int load_count = 0;
+     struct { uint8_t fmt, siz; uint16_t width; uint32_t addr; } timg{};
+     uint32_t cimg = 0, cimg_width = 0, zimg = 0;
+-    uint32_t othermode_h = 0, othermode_l = 0;
++    // What the F3D family microcodes load at boot (perspective textures, bilinear). A game that never sets
++    // G_MDSFT_TEXTPERSP relies on it: with 0 here its triangles sampled half of each picture.
++    uint32_t othermode_h = 0x080CFF, othermode_l = 0;
+     uint32_t cc_w0 = 0, cc_w1 = 0;
+     uint8_t prim[4]{}, env[4]{}, blend[4]{}, fog[4]{}, fill[4]{};
+     uint32_t fill_word = 0;             // G_SETFILLCOLOR's word: four pixels of an 8-bit image
+-- 
+2.43.0
+

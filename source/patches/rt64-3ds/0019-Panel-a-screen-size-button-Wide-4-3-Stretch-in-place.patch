@@ -1,0 +1,277 @@
+From 37b055384cd91475a0dbe758b5eace2fbc6123b7 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 13:44:20 +0000
+Subject: [PATCH 19/19] Panel: a screen size button (Wide, 4:3, Stretch) in
+ place of the lights; Settings::screen_size, RenderDesc::wide_aspect
+
+From the Harvest Moon 64 port's patch, for the simple page too; wide_aspect gives
+Wide a shape of its own in a game with nothing to draw beside its 4:3 picture.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/platform/settings_menu.cpp    | 28 ++++++++++------------------
+ src/renderer/rt64_3ds.h           | 10 ++++++++++
+ src/renderer/rt64_3ds_context.cpp | 31 +++++++++++++++++++++++++------
+ src/renderer/rt64_3ds_dl.cpp      |  4 ++++
+ src/renderer/rt64_3ds_dl.h        |  1 +
+ src/renderer/rt64_3ds_record.h    |  2 ++
+ 6 files changed, 52 insertions(+), 24 deletions(-)
+
+diff --git a/src/platform/settings_menu.cpp b/src/platform/settings_menu.cpp
+index 314d3f9..375a3ae 100644
+--- a/src/platform/settings_menu.cpp
++++ b/src/platform/settings_menu.cpp
+@@ -362,6 +362,7 @@ void blank_rows(int from, int to) {
+ // Off leaves the touch buttons, the alerts and the menu itself.
+ int g_perf_monitor = 1;
+ const char* const kSpeedNames[] = { "Normal", "2x" };
++const char* const kSizeNames[] = { "Wide", "4:3", "Stretch" };      // rt64_3ds::Settings::screen_size
+ const char* const kPerfMonitorNames[] = { "Off", "On" };
+ const char* g_game_name = "";
+ void apply_perf_monitor(int v) {
+@@ -955,7 +956,7 @@ u64 g_toast_until = 0;
+ bool g_slot_used[4] = {};               // read when the home page opens and after a save: the card is slow
+ 
+ enum PanelAction {
+-    ActNone, ActSave, ActLoad, ActSlot, ActSpeed, ActSound, ActFrames, ActLight, ActOptions, ActQuit, ActHome, ActQuitNow, ActResume, ActClose,
++    ActNone, ActSave, ActLoad, ActSlot, ActSpeed, ActSound, ActFrames, ActSize, ActOptions, ActQuit, ActHome, ActQuitNow, ActResume, ActClose,
+     ActTab, ActLabel, ActUp, ActDown, ActDec, ActInc,
+ };
+ 
+@@ -1018,10 +1019,8 @@ void make_home(Page& p) {
+             snprintf(s, sizeof(s), "Slot %d: %s", i, g_slot_used[i] ? "saved" : "empty");
+             p.add(kL + (i - 1) * 103, 120, 98, 40, i == g_state_slot ? kAmber : kDim, s, ActSlot, i).small_font = true;
+         }
+-        snprintf(s, sizeof(s), "Top light: %s", g_brightness[0] == 0 ? "Auto" : kBrightnessNames[g_brightness[0]]);
+-        p.add(kL, 176, kW, 48, kBlue, s, ActLight, 1);
+-        snprintf(s, sizeof(s), "Low light: %s", g_brightness[1] == 0 ? "Auto" : kBrightnessNames[g_brightness[1]]);
+-        p.add(kR, 176, kW, 48, kBlue, s, ActLight, 2);
++        snprintf(s, sizeof(s), "Screen size: %s", kSizeNames[rt64_3ds::settings().screen_size]);
++        p.add(kL, 176, 304, 48, kBlue, s, ActSize);
+         return;
+     }
+     p.add(kL, 44, kW, 44, kGreen, "Quick save", ActSave);
+@@ -1036,14 +1035,11 @@ void make_home(Page& p) {
+     static const char* const kFrames[] = { "Game", "30 fps", "Smooth" };
+     snprintf(s, sizeof(s), "Frames: %s", kFrames[rt64_3ds::settings().frame_cap]);
+     p.add(kR, 126, kW, 32, kBlue, s, ActFrames);
+-    // A turn-based game's 2x speed, or a light for each screen.
++    // A turn-based game's 2x speed, and the picture's size (the lights are in
++    // the settings menu).
+     if (g_speed_button) p.add(kL, 163, kW, 32, g_speed != 0 ? kRed : kAmber, g_speed != 0 ? "Speed: 2x" : "Speed: Normal", ActSpeed);
+-    else {
+-        snprintf(s, sizeof(s), "Top light: %s", g_brightness[0] == 0 ? "Auto" : kBrightnessNames[g_brightness[0]]);
+-        p.add(kL, 163, kW, 32, kAmber, s, ActLight, 1);
+-    }
+-    snprintf(s, sizeof(s), g_speed_button ? "Light: %s" : "Low light: %s", g_brightness[1] == 0 ? "Auto" : kBrightnessNames[g_brightness[1]]);
+-    p.add(kR, 163, kW, 32, kAmber, s, ActLight, g_speed_button ? 3 : 2);
++    snprintf(s, sizeof(s), g_speed_button ? "Size: %s" : "Screen size: %s", kSizeNames[rt64_3ds::settings().screen_size]);
++    p.add(g_speed_button ? kR : kL, 163, g_speed_button ? kW : 304, 32, kAmber, s, ActSize);
+     p.add(kL, 200, kW, 34, kGrey, "All options", ActOptions);
+     p.add(kR, 200, kW, 34, kRed, "Quit game", ActQuit);
+ }
+@@ -1152,12 +1148,7 @@ void panel_act(int action, int arg) {
+                 break;
+             }
+             break;
+-        case ActLight: {                // arg: 1 the top screen, 2 the touch screen, 3 both
+-            const int v = (g_brightness[arg == 1 ? 0 : 1] + 1) % 6;
+-            if (arg & 1) set_row("brightness_top", v);
+-            if (arg & 2) set_row("brightness_bottom", v);
+-            break;
+-        }
++        case ActSize: set_row("screen_size", (rt64_3ds::settings().screen_size + 1) % 3); break;
+         case ActQuit: g_panel_page = PanelQuit; break;
+         case ActHome: g_panel_page = PanelHome; break;
+         case ActQuitNow: recomp3ds::request_exit(); break;
+@@ -1436,6 +1427,7 @@ void recomp3ds::settings_menu_init(const char* base_path, const GameDesc& desc)
+     if (g_hud_supported) g_perf_monitor = 0;
+     // The panel starts with the frame rate, whatever an older build saved.
+     add_row({ g_panel ? "show_fps" : "perf_monitor", "Performance monitor", 0, 1, &g_perf_monitor, kPerfMonitorNames, false, nullptr, apply_perf_monitor, PageGame, 1, nullptr });
++    add_row({ "screen_size", "Screen size", 0, 2, &st.screen_size, kSizeNames, false, nullptr, nullptr, PageGame, 1, nullptr });
+     add_row({ "frame_cap", "Frame rate", 0, desc.render.frame_interpolation ? 2 : 1, &st.frame_cap, kFrameCapNames, false, nullptr, nullptr, PageGame, 1, nullptr });
+     if (g_hud_supported) {
+         g_hud_bottom = st.hud_on_bottom ? 1 : 0;
+diff --git a/src/renderer/rt64_3ds.h b/src/renderer/rt64_3ds.h
+index 27cab6b..159174c 100644
+--- a/src/renderer/rt64_3ds.h
++++ b/src/renderer/rt64_3ds.h
+@@ -96,6 +96,10 @@ struct RenderDesc {
+     // as wide as a 320x240 one), its margins in its own units. 0 (the
+     // default): square pixels.
+     float display_aspect = 0.0f;
++    // Above 0: Settings::screen_size 0 (Wide) shows the frame at this shape
++    // instead, for a game with nothing to draw beside a 4:3 picture (it would
++    // look the same as 1). 1.5 is halfway between 4:3 and the whole screen.
++    float wide_aspect = 0.0f;
+     // A game whose frame size changes while it runs (Dinosaur Planet: 320x240
+     // in play, 640x480 for its title and menus, 384x192 once): the sizes it
+     // uses. Each display list is then placed by the VI's width when it is
+@@ -515,6 +519,12 @@ struct Settings {
+     // 2 (RenderDesc::frame_interpolation only): 60 a second while the game
+     // asks for 30, an interpolated frame between each two of the game's.
+     int frame_cap = 0;
++    // The picture on the top screen, changed at any time: 0 (Wide) the frame
++    // as RenderDesc places it, with what the game draws beside it; 1 (4:3)
++    // the same with black sides; 2 (Stretch) the frame alone across the whole
++    // screen. For games that draw their own 4:3 picture: one whose projection
++    // is widened (recomp_get_target_aspect_ratio) is cut by 1 and 2.
++    int screen_size = 0;
+     // RenderDesc::double_eyes, as the game sets it unless settings.ini says
+     // otherwise (read at start; off on an Old 3DS by default).
+     int gpu_double_eyes = 0;
+diff --git a/src/renderer/rt64_3ds_context.cpp b/src/renderer/rt64_3ds_context.cpp
+index 8cdf949..b6e88d3 100644
+--- a/src/renderer/rt64_3ds_context.cpp
++++ b/src/renderer/rt64_3ds_context.cpp
+@@ -1755,7 +1755,9 @@ private:
+         // RenderDesc::fill_clear: the frame's leading full-screen fill
+         // rectangle becomes the eyes' clear value, and is not drawn.
+         u32 clear_value = eye_clear_;
+-        const int fill_skip = (!offscreen_frame && fill_clear_) ? leading_fill(sfd, &clear_value) : -1;
++        // Settings::screen_size 1: black sides, so the fill is drawn, between them.
++        side_ = geo_size_ == 1 ? std::max(0, (int)lroundf(geo_.screen_x(0.0f))) : 0;
++        const int fill_skip = (!offscreen_frame && fill_clear_ && side_ == 0) ? leading_fill(sfd, &clear_value) : -1;
+         if (!offscreen_frame) {
+             clear_target(cur_eye_[0], C3D_CLEAR_ALL, clear_value);
+             draw_on(cur_eye_[0]);
+@@ -3391,7 +3393,7 @@ private:
+         // The original game's own full-width scissor is stretched to the wide
+         // screen: the patched projection already fills it.
+         if (d.scissor[0] <= 0 && d.scissor[2] >= geo_.w) { x0 = 0; x1 = 400; }
+-        if (x0 < 0) x0 = 0; if (y0 < 0) y0 = 0; if (x1 > 400) x1 = 400; if (y1 > 240) y1 = 240;
++        if (x0 < side_) x0 = side_; if (y0 < 0) y0 = 0; if (x1 > 400 - side_) x1 = 400 - side_; if (y1 > 240) y1 = 240;
+         // Mtx_OrthoTilt maps screen y = 0 to framebuffer x = 240 and the
+         // screen's left edge to framebuffer y = 400: both axes run backwards.
+         // The frame copy holds the eye kFrameRowOffset rows up.
+@@ -4279,6 +4281,15 @@ public:
+     // size than the one before gets no in-between.
+     rt64_3ds::ScreenGeometry read_geo_ = rt64_3ds::ScreenGeometry::make(320, 240);
+     bool frame_resized_ = false;
++    // Settings::screen_size as the lists are read and as the replay draws;
++    // side_: at 1 (4:3), the width of the black side at each edge. The start
++    // values are no size: the first list sets the geometry.
++    int read_size_ = -1, geo_size_ = -1;
++    int side_ = 0;
++    static float shown_aspect(int size) {
++        const rt64_3ds::RenderDesc& desc = rt64_3ds::render_desc();
++        return size == 2 ? 400.0f / 240.0f : size == 0 && desc.wide_aspect > 0.0f ? desc.wide_aspect : desc.display_aspect;
++    }
+     uint32_t inb_resize_ = 0;
+ 
+     // The frame's placement on the screen, at start and at a change of frame
+@@ -4315,7 +4326,7 @@ public:
+         const bool interlaced = desc.vi_interlaced_height != 0 && (vi.VI_STATUS_REG & 0x40) != 0 && stride == (uint32_t)visible * 2;
+         const int h = interlaced ? (int)desc.vi_interlaced_height : (int)desc.vi_height;
+         if (visible == read_geo_.w && h == read_geo_.h) return;
+-        read_geo_ = rt64_3ds::ScreenGeometry::make(visible, h, desc.display_aspect);
++        read_geo_ = rt64_3ds::ScreenGeometry::make(visible, h, shown_aspect(read_size_));
+         interp_.set_screen(read_geo_);
+         fprintf(stderr, "rt64-3ds: VI scanout: stride %u, h %u..%u, x_scale 0x%03X, status %08X: lists read at %dx%d from here\n",
+                 (unsigned)stride, (unsigned)h_lo, (unsigned)h_hi, (unsigned)x_scale, (unsigned)vi.VI_STATUS_REG, read_geo_.w, read_geo_.h);
+@@ -4324,6 +4335,13 @@ public:
+     // the frame size it is drawn at; the interpreter reads the list in it.
+     void maybe_switch_frame_size() {
+         const rt64_3ds::RenderDesc& desc = rt64_3ds::render_desc();
++        const int size = rt64_3ds::settings().screen_size;
++        if (size != read_size_) {
++            read_size_ = size;
++            read_geo_ = rt64_3ds::ScreenGeometry::make(read_geo_.w, read_geo_.h, shown_aspect(size));
++            interp_.set_screen(read_geo_);
++            interp_.set_shown_size(size);
++        }
+         if (desc.frame_size_count == 0 && !desc.follow_vi) return;
+         const ultramodern::renderer::ViRegs* vi = ultramodern::renderer::get_vi_regs();
+         if (vi == nullptr) return;
+@@ -4334,7 +4352,7 @@ public:
+             const rt64_3ds::RenderDesc::FrameSize& fs = desc.frame_sizes[i];
+             if (fs.w != width) continue;
+             if (fs.w == read_geo_.w && fs.h == read_geo_.h) return;
+-            read_geo_ = rt64_3ds::ScreenGeometry::make(fs.w, fs.h, desc.display_aspect);
++            read_geo_ = rt64_3ds::ScreenGeometry::make(fs.w, fs.h, shown_aspect(read_size_));
+             interp_.set_screen(read_geo_);
+             fprintf(stderr, "rt64-3ds: VI width %u: lists read at %dx%d from here\n", width, read_geo_.w, read_geo_.h);
+             return;
+@@ -4351,8 +4369,9 @@ public:
+     // geometry it was read at.
+     void apply_frame_geometry() {
+         frame_resized_ = false;
+-        if (frame_.frame_w == 0 || (frame_.frame_w == geo_.w && frame_.frame_h == geo_.h)) return;
+-        apply_geometry(rt64_3ds::ScreenGeometry::make(frame_.frame_w, frame_.frame_h, rt64_3ds::render_desc().display_aspect));
++        if (frame_.frame_w == 0 || (frame_.frame_w == geo_.w && frame_.frame_h == geo_.h && (int)frame_.shown_size == geo_size_)) return;
++        geo_size_ = frame_.shown_size;
++        apply_geometry(rt64_3ds::ScreenGeometry::make(frame_.frame_w, frame_.frame_h, shown_aspect(geo_size_)));
+         frame_resized_ = true;
+     }
+     int draw_lo_ = 0, draw_hi_ = 1 << 30;       // dbg_draw_first / _last
+diff --git a/src/renderer/rt64_3ds_dl.cpp b/src/renderer/rt64_3ds_dl.cpp
+index a9d9c8c..d8d20bd 100644
+--- a/src/renderer/rt64_3ds_dl.cpp
++++ b/src/renderer/rt64_3ds_dl.cpp
+@@ -875,6 +875,7 @@ struct Interpreter::Impl {
+     // see ScreenGeometry). Everything here is in its N64 units; the
+     // backend's projection scales them to the screen.
+     ScreenGeometry geo = ScreenGeometry::make(320, 240);
++    uint8_t shown_size = 0;            // set_shown_size
+     int screen_w = 320, screen_h = 240;
+     // trans_raw: the x translate as the game loaded it (touch-screen spans).
+     struct Viewport { float scale[3], trans[3]; float trans_stretch = 160.0f; float trans_raw = 160.0f; };
+@@ -3881,6 +3882,7 @@ void Interpreter::note_vi_origin(uint32_t origin) {
+ 
+ bool Interpreter::run(uint32_t data_ptr, FrameRecord& out) {
+     out.frame_w = (uint16_t)impl_->screen_w;
++    out.shown_size = impl_->shown_size;
+     out.frame_h = (uint16_t)impl_->screen_h;
+     Interp* ip = impl_->ip;
+     if (ip != nullptr) {
+@@ -3976,6 +3978,7 @@ bool Interpreter::build_inbetween(const FrameRecord& real, FrameRecord& o, uint3
+     o.snapshot_request = false;
+     o.snapshot_store = 0;
+     o.color_image = real.color_image; o.color_width = real.color_width; o.depth_image = real.depth_image;
++    o.shown_size = real.shown_size;
+     o.frame_w = real.frame_w; o.frame_h = real.frame_h;
+     o.has_cam = real.has_cam; o.cam_is_world = real.cam_is_world;
+     memcpy(o.cam, real.cam, sizeof(o.cam));
+@@ -4348,6 +4351,7 @@ bool Interpreter::finish_triangles(FrameRecord& out) {
+ }
+ void Interpreter::set_fix_rect_lr(bool on) { impl_->fix_rect_lr = on; }
+ void Interpreter::set_rect_exact_point(bool on) { impl_->rect_exact_point = on; }
++void Interpreter::set_shown_size(int size) { impl_->shown_size = (uint8_t)size; }
+ void Interpreter::set_rect_whole_pixels(bool on) { impl_->rect_whole_pixels = on; }
+ void Interpreter::set_narrow_cimg_offscreen(bool on) { impl_->narrow_offscreen = on; }
+ void Interpreter::set_scissor_edge_slack(int px) { impl_->scissor_slack = px; }
+diff --git a/src/renderer/rt64_3ds_dl.h b/src/renderer/rt64_3ds_dl.h
+index d4480e4..adce97b 100644
+--- a/src/renderer/rt64_3ds_dl.h
++++ b/src/renderer/rt64_3ds_dl.h
+@@ -139,6 +139,7 @@ public:
+     // widescreen detection as the desktop fork has them; both off by default).
+     void set_fix_rect_lr(bool on);
+     void set_rect_exact_point(bool on);
++    void set_shown_size(int size);        // the lists read from here on: FrameRecord::shown_size
+     void set_rect_whole_pixels(bool on);  // RenderDesc::rect_whole_pixels
+     void set_narrow_cimg_offscreen(bool on);
+     // RenderDesc::scissor_edge_slack (0 = scissors as the list sets them).
+diff --git a/src/renderer/rt64_3ds_record.h b/src/renderer/rt64_3ds_record.h
+index ed06e4f..26deebe 100644
+--- a/src/renderer/rt64_3ds_record.h
++++ b/src/renderer/rt64_3ds_record.h
+@@ -198,6 +198,7 @@ struct FrameRecord {
+     bool snapshot_request = false;      // copy the last presented frame before drawing this one
+     uint8_t snapshot_store = 0;         // ... into which snapshot slots (bits; TexDesc::snap_slot)
+     uint32_t color_image = 0, color_width = 0, depth_image = 0;
++    uint8_t shown_size = 0;             // Settings::screen_size when the list was read
+     uint16_t frame_w = 0, frame_h = 0;  // the frame size the list was read at (RenderDesc::frame_sizes); 0 = the fixed one
+     bool has_cam = false;               // a perspective projection was loaded this frame
+     // gEXSetViewMatrixFloat's translation, its first on the screen this frame
+@@ -242,6 +243,7 @@ struct FrameRecord {
+         std::swap(color_image, o.color_image);
+         std::swap(color_width, o.color_width);
+         std::swap(frame_w, o.frame_w);
++        std::swap(shown_size, o.shown_size);
+         std::swap(frame_h, o.frame_h);
+         std::swap(depth_image, o.depth_image);
+         std::swap(has_cam, o.has_cam);
+-- 
+2.43.0
+

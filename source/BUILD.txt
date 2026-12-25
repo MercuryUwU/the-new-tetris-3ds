@@ -1,0 +1,35 @@
+The New Tetris for 3DS v1.0 build (Linux). No ROM and no code made from it is here.
+ROM: The New Tetris (USA), .z64, 12 MB, sha1 83fff25e82181a6993f28c91b9eeb8430396838b.
+There is no decompilation behind this port: the function list comes from the ROM (spimdisasm + n64sym, tools/gen_syms.py).
+
+Folders: put this source folder's content in one folder, with lib/ for the libraries and rom.z64 beside it.
+
+Libraries
+1. lib/N64ModernRuntime = N64Recomp/N64ModernRuntime cdf5abb --recursive ; git am patches/N64ModernRuntime/*.patch ;
+   in its N64Recomp folder: git apply patches/N64Recomp.diff
+2. lib/rt64-3ds = oneup03/rt64-3ds 7cfc856 --recursive ; git am patches/rt64-3ds/*.patch
+3. Build N64Recomp and RSPRecomp from lib/N64ModernRuntime/N64Recomp.
+
+Game code (made from your ROM)
+4. In config/: N64Recomp tnt.toml ; RSPRecomp audio_ucode.toml   (-> build/RecompiledFuncs, build/rsp)
+5. bash platform/3ds/preempt_checks.sh build/RecompiledFuncs
+
+3DS app (devkitARM, libctru, citro3d, bannertool, makerom)
+6. export DEVKITPRO DEVKITARM; cmake -S platform/3ds -B build-3ds -G Ninja -DCMAKE_BUILD_TYPE=Release
+   -DCMAKE_TOOLCHAIN_FILE=<abs>/lib/rt64-3ds/cmake/devkitARM-3ds.cmake -DPICASSO_EXE -DBIN2S_EXE -DSMDHTOOL_EXE
+   -DTDSXTOOL_EXE -DBANNERTOOL_EXE -DMAKEROM_EXE
+   cmake --build build-3ds                               -> NewTetris3DS.3dsx
+   cmake --build build-3ds --target NewTetris3DS_cia     -> NewTetris3DS.cia
+
+Fixes made for this game
+- config/tnt.toml: samples still queued are capped at one audio frame (the size went negative and overran the audio heap).
+- N64ModernRuntime: the controller status is written field by field ("NO CONTROLLER" otherwise).
+- rt64-3ds: gSPModifyVertex screen positions (the pieces), whole-pixel rectangle edges and filled clear texels (thin lines and
+  uneven letters), a 30 fps cap for a game that never states its rate, the screen size button, pthread linked explicitly.
+
+Other files
+- host/: a PC build without a picture, for testing the game code.
+- tools/banner/make.py: icon and spinning banner from the box cover and a 400x240 picture of the title screen
+  (needs github.com/skyfloogle/pycgfx, MIT). tools/make_art.py: banner.wav.
+Tests were run in Azahar 2127.1.1 with its OpenGL renderer; AUTOTEST.TXT beside the .3dsx scripts keys and touches.
+Licences: GPL-3.0 as a whole; the sound code in the rt64-3ds audio microcode patch is GPL-2.0-or-later (mupen64plus-rsp-hle).
