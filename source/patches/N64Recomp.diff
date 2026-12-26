@@ -1,0 +1,332 @@
+diff --git a/include/recomp.h b/include/recomp.h
+index 73f3e73..9b5c882 100644
+--- a/include/recomp.h
++++ b/include/recomp.h
+@@ -67,7 +67,33 @@ static inline void DMULTU(uint64_t a, uint64_t b, uint64_t* lo64, uint64_t* hi64
+ }
+ 
+ #else
+-#error "128-bit integer type not found"
++
++// No native 128-bit integer (32-bit targets such as the 3DS's ARM11): build the
++// 128-bit product from four 32x32->64 partial products.
++static inline void DMULTU(uint64_t a, uint64_t b, uint64_t* lo64, uint64_t* hi64) {
++    uint64_t a_lo = (uint32_t)a, a_hi = a >> 32;
++    uint64_t b_lo = (uint32_t)b, b_hi = b >> 32;
++    uint64_t p0 = a_lo * b_lo;
++    uint64_t p1 = a_lo * b_hi;
++    uint64_t p2 = a_hi * b_lo;
++    uint64_t p3 = a_hi * b_hi;
++    uint64_t mid = (p0 >> 32) + (uint32_t)p1 + (uint32_t)p2;
++
++    *lo64 = (mid << 32) | (uint32_t)p0;
++    *hi64 = p3 + (p1 >> 32) + (p2 >> 32) + (mid >> 32);
++}
++
++static inline void DMULT(int64_t a, int64_t b, int64_t* lo64, int64_t* hi64) {
++    // Two's complement: a = a_u - 2^64*[a<0], so the signed high word is the
++    // unsigned high word minus b_u when a is negative, and minus a_u when b is.
++    uint64_t lo, hi;
++    DMULTU((uint64_t)a, (uint64_t)b, &lo, &hi);
++    if (a < 0) hi -= (uint64_t)b;
++    if (b < 0) hi -= (uint64_t)a;
++    *lo64 = (int64_t)lo;
++    *hi64 = (int64_t)hi;
++}
++
+ #endif
+ 
+ static inline void DDIV(int64_t a, int64_t b, int64_t* quot, int64_t* rem) {
+@@ -81,10 +107,61 @@ static inline void DDIVU(uint64_t a, uint64_t b, uint64_t* quot, uint64_t* rem)
+     *rem = a % b;
+ }
+ 
++// The register type. MIPS III registers are 64 bits wide, and the recompiled
++// code sign-extends every 32-bit result into them as the CPU does. A game whose
++// recompiled code has no 64-bit register instruction (doubleword arithmetic,
++// shifts, loads or stores of a register, dmtc1/dmfc1) only ever holds
++// sign-extended 32-bit values in them, so with RECOMP_GPR32 the registers are
++// 32 bits wide and the macros below see the same numbers; on a 32-bit host
++// (the 3DS's ARM11) that halves the context and makes each register operation
++// one instruction instead of two. Check the generated code before enabling it
++// (rt64-3ds: rt64_3ds_check_gpr32), and never on a host that loads mods: the
++// context layout is part of their ABI.
++#ifdef RECOMP_GPR32
++typedef uint32_t gpr;
++#else
+ typedef uint64_t gpr;
++#endif
++
++// RDRAM is shared with host threads (DMA, the RSP task, the VI and the
++// renderer). With RECOMP_VOLATILE_RDRAM every access is a real memory
++// access, as each MIPS load and store is, so the rdram/ctx parameters can be
++// declared restrict (context registers kept in host registers) without the
++// compiler caching RDRAM across polling loops.
++#ifdef RECOMP_VOLATILE_RDRAM
++#define RECOMP_RDRAM_V volatile
++#else
++#define RECOMP_RDRAM_V
++#endif
++
++// With RECOMP_RESTRICT_ARGS the generated functions declare rdram and ctx
++// restrict: nothing reaches the context through rdram nor RDRAM through
++// ctx, so the compiler may keep the context's registers in host registers
++// across stores to RDRAM instead of reloading them after every store (as it
++// must without, the code being built without strict aliasing). It needs
++// RECOMP_VOLATILE_RDRAM, or a loop polling RDRAM for another thread's write
++// could be hoisted.
++#ifdef RECOMP_RESTRICT_ARGS
++#ifndef RECOMP_VOLATILE_RDRAM
++#error "RECOMP_RESTRICT_ARGS needs RECOMP_VOLATILE_RDRAM"
++#endif
++#define RECOMP_RESTRICT __restrict
++#else
++#define RECOMP_RESTRICT
++#endif
+ 
++#ifdef RECOMP_GPR32
++#define SIGNED(val) \
++    ((int32_t)(val))
++// An N64 address as its offset into rdram (32-bit wrap: 0x80xxxxxx -> xxxxxx).
++#define RECOMP_RDRAM_OFFSET(addr) \
++    ((uint32_t)(addr) - 0x80000000u)
++#else
+ #define SIGNED(val) \
+     ((int64_t)(val))
++#define RECOMP_RDRAM_OFFSET(addr) \
++    ((addr) - 0xFFFFFFFF80000000)
++#endif
+ 
+ #define ADD32(a, b) \
+     ((gpr)(int32_t)((a) + (b)))
+@@ -93,23 +170,23 @@ typedef uint64_t gpr;
+     ((gpr)(int32_t)((a) - (b)))
+ 
+ #define MEM_W(offset, reg) \
+-    (*(int32_t*)(rdram + ((((reg) + (offset))) - 0xFFFFFFFF80000000)))
++    (*(RECOMP_RDRAM_V int32_t*)(rdram + RECOMP_RDRAM_OFFSET(((reg) + (offset)))))
+ 
+ #define MEM_H(offset, reg) \
+-    (*(int16_t*)(rdram + ((((reg) + (offset)) ^ 2) - 0xFFFFFFFF80000000)))
++    (*(RECOMP_RDRAM_V int16_t*)(rdram + RECOMP_RDRAM_OFFSET(((reg) + (offset)) ^ 2)))
+ 
+ #define MEM_B(offset, reg) \
+-    (*(int8_t*)(rdram + ((((reg) + (offset)) ^ 3) - 0xFFFFFFFF80000000)))
++    (*(RECOMP_RDRAM_V int8_t*)(rdram + RECOMP_RDRAM_OFFSET(((reg) + (offset)) ^ 3)))
+ 
+ #define MEM_HU(offset, reg) \
+-    (*(uint16_t*)(rdram + ((((reg) + (offset)) ^ 2) - 0xFFFFFFFF80000000)))
++    (*(RECOMP_RDRAM_V uint16_t*)(rdram + RECOMP_RDRAM_OFFSET(((reg) + (offset)) ^ 2)))
+ 
+ #define MEM_BU(offset, reg) \
+-    (*(uint8_t*)(rdram + ((((reg) + (offset)) ^ 3) - 0xFFFFFFFF80000000)))
++    (*(RECOMP_RDRAM_V uint8_t*)(rdram + RECOMP_RDRAM_OFFSET(((reg) + (offset)) ^ 3)))
+ 
+ #define SD(val, offset, reg) { \
+-    *(uint32_t*)(rdram + ((((reg) + (offset) + 4)) - 0xFFFFFFFF80000000)) = (uint32_t)((gpr)(val) >> 0); \
+-    *(uint32_t*)(rdram + ((((reg) + (offset) + 0)) - 0xFFFFFFFF80000000)) = (uint32_t)((gpr)(val) >> 32); \
++    *(RECOMP_RDRAM_V uint32_t*)(rdram + RECOMP_RDRAM_OFFSET(((reg) + (offset) + 4))) = (uint32_t)((uint64_t)(val) >> 0); \
++    *(RECOMP_RDRAM_V uint32_t*)(rdram + RECOMP_RDRAM_OFFSET(((reg) + (offset) + 0))) = (uint32_t)((uint64_t)(val) >> 32); \
+ }
+ 
+ static inline uint64_t load_doubleword(uint8_t* rdram, gpr reg, gpr offset) {
+@@ -187,6 +264,7 @@ static inline void do_swr(uint8_t* rdram, gpr offset, gpr reg, gpr val) {
+     MEM_W(0, word_address) = masked_initial_value | shifted_input_value;
+ }
+ 
++#ifndef RECOMP_GPR32   // ldl/ldr/sdl/sdr hold doublewords in registers
+ static inline gpr do_ldl(uint8_t* rdram, gpr initial_value, gpr offset, gpr reg) {
+     // Calculate the overall address
+     gpr address = (offset + reg);
+@@ -260,6 +338,7 @@ static inline void do_sdr(uint8_t* rdram, gpr offset, gpr reg, gpr val) {
+     MEM_W(0, dword_address + 4) = lo;
+     MEM_W(0, dword_address + 0) = hi;
+ }
++#endif   // RECOMP_GPR32
+ 
+ static inline uint32_t get_cop1_cs() {
+     uint32_t rounding_mode = 0;
+diff --git a/include/recompiler/context.h b/include/recompiler/context.h
+index e7b4431..c03d82f 100644
+--- a/include/recompiler/context.h
++++ b/include/recompiler/context.h
+@@ -270,6 +270,9 @@ namespace N64Recomp {
+ 
+         // Causes functions to print their name to the console the first time they're called.
+         bool trace_mode;
++        // With trace_mode: no TRACE_ENTRY or TRACE_RETURN in a simple leaf
++        // function (traces_function), which runs a bounded few instructions.
++        bool trace_skip_simple_leaves = false;
+ 
+         // Imports sections and function symbols from a provided context into this context's reference sections and reference functions.
+         bool import_reference_context(const Context& reference_context);
+@@ -592,6 +595,10 @@ namespace N64Recomp {
+     class Generator;
+     bool recompile_function(const Context& context, size_t function_index, std::ostream& output_file, std::span<std::vector<uint32_t>> static_funcs, bool tag_reference_relocs);
+     bool recompile_function_custom(Generator& generator, const Context& context, size_t function_index, std::ostream& output_file, std::span<std::vector<uint32_t>> static_funcs_out, bool tag_reference_relocs);
++    // Whether a function gets trace_mode's TRACE_ENTRY and TRACE_RETURN: with
++    // trace_skip_simple_leaves, not when it makes no call, never branches
++    // backwards, has no jump table and no hook.
++    bool traces_function(const Context& context, size_t function_index);
+ 
+     enum class ModSymbolsError {
+         Good,
+diff --git a/src/cgenerator.cpp b/src/cgenerator.cpp
+index 94f85c5..6cd094f 100644
+--- a/src/cgenerator.cpp
++++ b/src/cgenerator.cpp
+@@ -395,7 +395,7 @@ void N64Recomp::CGenerator::get_binary_expr_string(BinaryOpType type, const Bina
+ void N64Recomp::CGenerator::emit_function_start(const std::string& function_name, size_t func_index) const {
+     (void)func_index;
+     fmt::print(output_file,
+-        "RECOMP_FUNC void {}(uint8_t* rdram, recomp_context* ctx) {{\n"
++        "RECOMP_FUNC void {}(uint8_t* RECOMP_RESTRICT rdram, recomp_context* RECOMP_RESTRICT ctx) {{\n"
+         // these variables shouldn't need to be preserved across function boundaries, so make them local for more efficient output
+         "    uint64_t hi = 0, lo = 0, result = 0;\n"
+         "    int c1cs = 0;\n", // cop1 conditional signal
+@@ -478,8 +478,7 @@ void N64Recomp::CGenerator::emit_switch_error(uint32_t instr_vram, uint32_t jtbl
+ }
+ 
+ void N64Recomp::CGenerator::emit_return(const Context& context, size_t func_index) const {
+-    (void)func_index;
+-    if (context.trace_mode) {
++    if (N64Recomp::traces_function(context, func_index)) {
+         fmt::print(output_file, "TRACE_RETURN()\n    ");
+     }
+     fmt::print(output_file, "return;\n");
+diff --git a/src/config.cpp b/src/config.cpp
+index 1066aff..77d823c 100644
+--- a/src/config.cpp
++++ b/src/config.cpp
+@@ -476,6 +476,10 @@ N64Recomp::Config::Config(const char* path) {
+             trace_mode = false;
+         }
+ 
++        // Leave trace mode's hooks out of simple leaf functions (optional)
++        std::optional<bool> trace_skip_simple_leaves_opt = input_data["trace_skip_simple_leaves"].value<bool>();
++        trace_skip_simple_leaves = trace_skip_simple_leaves_opt.value_or(false);
++
+         // Function reference symbols file (optional)
+         std::optional<std::string> func_reference_syms_file_opt = input_data["func_reference_syms_file"].value<std::string>();
+         if (func_reference_syms_file_opt.has_value()) {
+diff --git a/src/config.h b/src/config.h
+index 7d6db23..8682ae6 100644
+--- a/src/config.h
++++ b/src/config.h
+@@ -45,6 +45,7 @@ namespace N64Recomp {
+         bool unpaired_lo16_warnings;
+         bool use_mdebug;
+         bool trace_mode;
++        bool trace_skip_simple_leaves;
+         bool allow_exports;
+         bool strict_patch_mode;
+         std::filesystem::path elf_path;
+diff --git a/src/main.cpp b/src/main.cpp
+index f79580f..a3c3af0 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -192,8 +192,10 @@ void dump_context(const N64Recomp::Context& context, const std::unordered_map<ui
+         if (!section_funcs.empty()) {
+             print_section(func_context_file, section.name, section.rom_addr, section.ram_addr, section.size);
+ 
+-            // Dump relocs into the function context file.
+-            if (!section.relocs.empty()) {
++            // Dump relocs into the function context file. A relocatable section
++            // gets the list even when it is empty: reading the dump back, a
++            // section with a relocs list is the one marked relocatable.
++            if (!section.relocs.empty() || section.relocatable) {
+                 fmt::print(func_context_file, "relocs = [\n");
+ 
+                 for (const N64Recomp::Reloc& reloc : section.relocs) {
+@@ -526,6 +528,7 @@ int main(int argc, char** argv) {
+ 
+     // Propogate the trace mode parameter.
+     context.trace_mode = config.trace_mode;
++    context.trace_skip_simple_leaves = config.trace_skip_simple_leaves;
+ 
+     // Apply any single-instruction patches.
+     for (const N64Recomp::InstructionPatch& patch : config.instruction_patches) {
+@@ -563,8 +566,8 @@ int main(int argc, char** argv) {
+         N64Recomp::Function& func = context.functions[func_find->second];
+         int32_t func_vram = func.vram;
+ 
+-        // Check that the function actually contains this vram address.
+-        if (patch.before_vram < func_vram || patch.before_vram >= func_vram + func.words.size() * sizeof(func.words[0])) {
++        // Check that the function actually contains this vram address (none: the function's entry).
++        if (patch.before_vram != 0 && (patch.before_vram < func_vram || patch.before_vram >= func_vram + func.words.size() * sizeof(func.words[0]))) {
+             exit_failure(fmt::format("Function {} has a function hook for vram 0x{:08X} but doesn't contain that vram address!", patch.func_name, (uint32_t)patch.before_vram));
+         }
+ 
+diff --git a/src/mod_symbols.cpp b/src/mod_symbols.cpp
+index 7318a07..de1c2c3 100644
+--- a/src/mod_symbols.cpp
++++ b/src/mod_symbols.cpp
+@@ -508,8 +508,12 @@ N64Recomp::ModSymbolsError N64Recomp::parse_mod_symbols(std::span<const char> da
+         return ModSymbolsError::CorruptSymbolFile;
+     }
+ 
+-    // Fill in the words for each function.
++    // Fill in the words for each function. With no binary given (a static
++    // build: the code is baked into the executable and the binary's bytes
++    // are streamed into RDRAM by the loader, never held in memory) the
++    // words stay unfilled; nothing recompiles them.
+     for (auto& cur_func : mod_context_out.functions) {
++        if (binary.empty()) break;
+         if (cur_func.rom + cur_func.words.size() * sizeof(cur_func.words[0]) > binary.size()) {
+             mod_context_out = {};
+             return ModSymbolsError::FunctionOutOfBounds;
+diff --git a/src/recompilation.cpp b/src/recompilation.cpp
+index c228433..e388b97 100644
+--- a/src/recompilation.cpp
++++ b/src/recompilation.cpp
+@@ -759,6 +759,41 @@ bool process_instruction(GeneratorType& generator, const N64Recomp::Context& con
+     return true;
+ }
+ 
++bool N64Recomp::traces_function(const Context& context, size_t func_index) {
++    if (!context.trace_mode) {
++        return false;
++    }
++    if (!context.trace_skip_simple_leaves) {
++        return true;
++    }
++    const Function& func = context.functions[func_index];
++    if (func.stubbed || !func.function_hooks.empty()) {
++        return true;
++    }
++    // A call (jal, jalr, a linking branch), a tail call (a jump out of the
++    // function), a loop (a branch to itself or back) or a jr that isn't a
++    // return (a jump table) keeps the trace.
++    const uint32_t vram_end = func.vram + (uint32_t)func.words.size() * 4;
++    uint32_t vram = func.vram;
++    for (uint32_t word : func.words) {
++        rabbitizer::InstructionCpu instr(byteswap(word), vram);
++        if (instr.doesLink()) {
++            return true;
++        }
++        if (instr.getUniqueId() == rabbitizer::InstrId::UniqueId::cpu_jr && instr.GetO32_rs() != rabbitizer::Registers::Cpu::GprO32::GPR_O32_ra) {
++            return true;
++        }
++        if (instr.isBranch() || instr.getUniqueId() == rabbitizer::InstrId::UniqueId::cpu_j) {
++            const uint32_t target = (uint32_t)instr.getBranchVramGeneric();
++            if (target <= vram || target >= vram_end) {
++                return true;
++            }
++        }
++        vram += 4;
++    }
++    return false;
++}
++
+ template <typename GeneratorType>
+ bool recompile_function_impl(GeneratorType& generator, const N64Recomp::Context& context, size_t func_index, std::ostream& output_file, std::span<std::vector<uint32_t>> static_funcs_out, bool tag_reference_relocs) {
+     const N64Recomp::Function& func = context.functions[func_index];
+@@ -767,7 +802,7 @@ bool recompile_function_impl(GeneratorType& generator, const N64Recomp::Context&
+ 
+     generator.emit_function_start(func.name, func_index);
+ 
+-    if (context.trace_mode) {
++    if (N64Recomp::traces_function(context, func_index)) {
+         fmt::print(output_file,
+             "    TRACE_ENTRY()\n",
+             func.name);

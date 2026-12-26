@@ -7,6 +7,7 @@ Folders: put this source folder's content in one folder, with lib/ for the libra
 Libraries
 1. lib/N64ModernRuntime = N64Recomp/N64ModernRuntime cdf5abb --recursive ; git am patches/N64ModernRuntime/*.patch ;
    in its N64Recomp folder: git apply patches/N64Recomp.diff
+   (the diff is rt64-3ds 7cfc856's nmr-patches/n64recomp series in one file; step 5 needs its RECOMP_RESTRICT signatures)
 2. lib/rt64-3ds = oneup03/rt64-3ds 7cfc856 --recursive ; git am patches/rt64-3ds/*.patch
 3. Build N64Recomp and RSPRecomp from lib/N64ModernRuntime/N64Recomp.
 
