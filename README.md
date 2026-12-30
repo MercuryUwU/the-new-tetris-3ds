@@ -14,7 +14,7 @@ Donations are very much appreciated, but never required: ☕ [ko-fi.com/mercuryu
 
 ## Download
 
-- [Download 1.0 (.zip)](downloads/NewTetris-3DS-v1.0.zip), also under [Releases](../../releases): `.cia` for FBI and `.3dsx` for the Homebrew Launcher.
+- [Download 1.0 (.zip)](https://github.com/MercuryUwU/the-new-tetris-3ds/raw/main/downloads/NewTetris-3DS-v1.0.zip), also under [Releases](../../releases): `.cia` for FBI and `.3dsx` for the Homebrew Launcher.
 
 **No ROM is included.** You need your own copy: The New Tetris (USA), `.z64`, 12 MB, sha1 `83fff25e82181a6993f28c91b9eeb8430396838b`.
 
