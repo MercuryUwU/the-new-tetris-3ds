@@ -1,0 +1,14 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "The New Tetris",
+  "system": "N64",
+  "type": "recomp",
+  "project": "The New Tetris for 3DS",
+  "status": "released",
+  "targets": ["3DS"],
+  "toolchain": "N64Recomp",
+  "approach": "Static recompilation running natively on New 3DS / New 2DS XL",
+  "maintainers": [{ "name": "MercuryUwU", "link": "https://github.com/MercuryUwU" }],
+  "links": [{ "label": "Ko-fi", "url": "https://ko-fi.com/mercuryuwu" }],
+  "notes": "No ROM included; you need your own copy of the game."
+}
